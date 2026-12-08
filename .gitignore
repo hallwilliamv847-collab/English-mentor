@@ -64,3 +64,8 @@ coverage/
 *.sqlite
 *.sqlite3
 *.db
+
+# ---- Next.js ----
+next-env.d.ts
+*.tsbuildinfo
+.vercel

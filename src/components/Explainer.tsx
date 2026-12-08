@@ -1,0 +1,163 @@
+"use client";
+// Phrase explainer: Alt+click a word, or select a phrase and press the shortcut (default Alt+X).
+// Works inside any element marked with data-explainable; context comes from the closest [data-explain-context].
+import { useEffect, useRef, useState } from "react";
+import { postJSON } from "@/lib/api";
+import { cleanWord } from "@/lib/scoring/normalize";
+import { isTypingTarget, matchesCombo } from "@/lib/shortcuts";
+import { useSettings } from "@/lib/store";
+import type { Explanation, ScriptPhrase } from "@/lib/types";
+
+// Phrases already explained by the script generator (no API call needed).
+const known = new Map<string, ScriptPhrase>();
+export function setKnownPhrases(phrases: ScriptPhrase[]) {
+  known.clear();
+  phrases.forEach((p) => known.set(normPhrase(p.text), p));
+}
+function normPhrase(s: string) {
+  return s.split(/\s+/).map(cleanWord).filter(Boolean).join(" ");
+}
+
+interface PopupState {
+  phrase: string;
+  x: number;
+  y: number;
+  loading: boolean;
+  data?: Explanation;
+  error?: string;
+}
+
+const KIND_LABEL: Record<string, string> = {
+  slang: "Slang",
+  idiom: "Idiom",
+  reduced_form: "Reduced form",
+  phrasal_verb: "Phrasal verb",
+  word: "Word",
+};
+
+function wordAtPoint(x: number, y: number): string | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  };
+  let node: Node | null = null;
+  let offset = 0;
+  if (doc.caretPositionFromPoint) {
+    const p = doc.caretPositionFromPoint(x, y);
+    if (p) {
+      node = p.offsetNode;
+      offset = p.offset;
+    }
+  } else if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    if (r) {
+      node = r.startContainer;
+      offset = r.startOffset;
+    }
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+  const text = node.textContent ?? "";
+  const isWordChar = (c: string) => /[A-Za-z0-9'’-]/.test(c);
+  let s = offset;
+  let e = offset;
+  while (s > 0 && isWordChar(text[s - 1])) s--;
+  while (e < text.length && isWordChar(text[e])) e++;
+  const word = text.slice(s, e).replace(/^[-']+|[-']+$/g, "");
+  return word || null;
+}
+
+function contextFor(el: Element | null) {
+  const ctx = el?.closest("[data-explain-context]");
+  return (ctx?.getAttribute("data-explain-context") || ctx?.textContent || "").slice(0, 400);
+}
+
+export function ExplainerProvider() {
+  const [settings] = useSettings();
+  const [popup, setPopup] = useState<PopupState | null>(null);
+  const reqId = useRef(0);
+
+  useEffect(() => {
+    if (!settings.explainerEnabled) return;
+
+    const explain = (phrase: string, context: string, x: number, y: number) => {
+      const id = ++reqId.current;
+      // Show the script's own meaning instantly when we have it; fetch the full explanation (with example) anyway.
+      const k = known.get(normPhrase(phrase));
+      const quick: Explanation | undefined = k ? { meaning: k.meaning, example: "", kind: k.kind } : undefined;
+      setPopup({ phrase, x, y, loading: true, data: quick });
+      postJSON<Explanation>("/api/explain", { phrase, context })
+        .then((data) => {
+          if (id === reqId.current) setPopup({ phrase, x, y, loading: false, data });
+        })
+        .catch((err: Error) => {
+          if (id === reqId.current)
+            setPopup({ phrase, x, y, loading: false, data: quick, error: quick ? undefined : err.message });
+        });
+    };
+
+    const onClick = (e: MouseEvent) => {
+      const mod = settings.shortcuts.explainWordModifier;
+      const pressed = mod === "alt" ? e.altKey && !e.ctrlKey : e.ctrlKey && !e.altKey;
+      if (!pressed) return;
+      const target = e.target as Element | null;
+      if (!target?.closest("[data-explainable]")) return;
+      const word = wordAtPoint(e.clientX, e.clientY);
+      if (!word) return;
+      e.preventDefault();
+      e.stopPropagation();
+      explain(word, contextFor(target), e.clientX, e.clientY);
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPopup(null);
+        return;
+      }
+      if (isTypingTarget(e.target)) return;
+      if (!matchesCombo(e, settings.shortcuts.explainSelection)) return;
+      const sel = window.getSelection();
+      const text = sel?.toString().trim();
+      if (!sel || !text || sel.rangeCount === 0) return;
+      const anchor = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement ?? null;
+      if (!anchor?.closest("[data-explainable]")) return;
+      e.preventDefault();
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      explain(text.slice(0, 120), contextFor(anchor), rect.left + rect.width / 2, rect.bottom);
+    };
+
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [settings.explainerEnabled, settings.shortcuts.explainWordModifier, settings.shortcuts.explainSelection]);
+
+  if (!popup) return null;
+  const left = typeof window !== "undefined" ? Math.min(popup.x, window.innerWidth - 340) : popup.x;
+  return (
+    <div
+      role="dialog"
+      aria-label={`Meaning of ${popup.phrase}`}
+      className="fixed z-50 w-80 rounded-xl border border-zinc-200 bg-white p-4 shadow-xl"
+      style={{ left: Math.max(8, left - 20), top: popup.y + 14 }}
+    >
+      <div className="mb-1 flex items-start justify-between gap-2">
+        <p className="font-semibold text-zinc-900">“{popup.phrase}”</p>
+        <button onClick={() => setPopup(null)} className="text-zinc-400 hover:text-zinc-700" aria-label="Close">
+          ✕
+        </button>
+      </div>
+      {popup.data && (
+        <>
+          <span className="mb-2 inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+            {KIND_LABEL[popup.data.kind] ?? popup.data.kind}
+          </span>
+          <p className="text-sm text-zinc-800">{popup.data.meaning}</p>
+          {popup.data.example && <p className="mt-2 text-sm italic text-zinc-500">e.g. “{popup.data.example}”</p>}
+        </>
+      )}
+      {popup.loading && <p className="mt-1 text-sm text-zinc-400">Looking it up…</p>}
+      {popup.error && <p className="text-sm text-red-600">{popup.error}</p>}
+    </div>
+  );
+}

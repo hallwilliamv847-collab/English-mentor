@@ -34,17 +34,26 @@ The full product and technical spec is in [docs/spec.md](docs/spec.md). Read it 
 
 ## Commands
 
-The app is not scaffolded yet. Once it is, the standard scripts apply:
-
 ```powershell
 npm install
 npm run dev      # http://localhost:3000
 npm run build
 npm run lint
-npm test
+npm test         # vitest (scoring, normalization, pitch)
 ```
 
-Update this section if the scripts change.
+- Next.js 16 with Cache Components: avoid `new Date()`/`Math.random()` during render in client pages (compute in effects or handlers), or the build fails at prerender.
+- On Windows, `npm run build` can fail with `EBUSY`/`os error 32` while antivirus scans `.next`; delete `.next` and rerun.
+
+## Code map
+
+- `src/app/api/*` — Claude routes (script, coach, chat [streamed], corrections, suggest, explain)
+- `src/lib/claude/` — server-only client, prompts, error mapping, rate limit
+- `src/lib/audio/` — recorder, Whisper/pitch worker manager (`engine.ts`), pitch tracker, TTS
+- `src/workers/` — Whisper and pitch Web Workers
+- `src/lib/scoring/` — normalization, alignment, scores, intonation, `Scorer` interface
+- `src/lib/store.ts` — `Store` interface + localStorage implementation, `useSettings`
+- `src/components/` — UI pieces (ScriptView, Coaching, Explainer, pickers, recorder hook)
 
 ## Architecture rules
 

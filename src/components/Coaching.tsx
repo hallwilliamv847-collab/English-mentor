@@ -24,7 +24,7 @@ export function ScoreCards({ scores }: { scores: Scores }) {
       {items.map((i) => (
         <div
           key={i.label}
-          className={`rounded-xl border p-3 ${i.big ? "border-indigo-200 bg-indigo-50" : "border-zinc-200 bg-white"}`}
+          className={`rounded-xl border p-3 ${i.big ? "border-indigo-200 bg-indigo-50" : "border-zinc-200 bg-surface"}`}
         >
           <p className="text-xs text-zinc-500">{i.label}</p>
           <p className={`font-bold ${i.big ? "text-3xl text-indigo-700" : "text-2xl"} ${color(i.value)}`}>{i.value}</p>
@@ -53,7 +53,7 @@ export function CoachingView({ coaching }: { coaching: CoachingResult }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {coaching.categories.map((c) => (
-          <div key={c.name} className="rounded-xl border border-zinc-200 bg-white p-4">
+          <div key={c.name} className="rounded-xl border border-zinc-200 bg-surface p-4">
             <p className="mb-2 font-medium">
               {ICONS[c.name]} {CATEGORY_LABELS[c.name] ?? c.name}
             </p>

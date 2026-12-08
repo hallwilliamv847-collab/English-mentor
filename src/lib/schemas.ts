@@ -18,6 +18,20 @@ export const PhraseKindSchema = z.enum(["slang", "idiom", "reduced_form", "phras
 
 // ----- Structured outputs -----
 
+export const ScriptSentenceSchema = z.object({
+  text: z.string(),
+  intonation: z.enum(["rise", "fall"]),
+  stress: z.array(z.string()),
+});
+
+/** Local model step 1: the script without its phrase list. */
+export const ScriptCoreOutput = z.object({ title: z.string(), sentences: z.array(ScriptSentenceSchema) });
+
+/** Local model step 2: the casual phrases used in the script. */
+export const PhrasesOutput = z.object({
+  phrases: z.array(z.object({ text: z.string(), meaning: z.string(), kind: PhraseKindSchema })),
+});
+
 export const ScriptOutput = z.object({
   title: z.string(),
   sentences: z.array(
@@ -68,6 +82,8 @@ export const ScriptRequest = z.object({
   avoidTitles: z.array(z.string().max(120)).max(10).optional(),
   focusWords: z.array(z.string().max(40)).max(20).optional(),
   focusSkill: CategorySchema.optional(),
+  /** Prepared ahead of time while the learner practises: lowest priority on the local model. */
+  background: z.boolean().optional(),
 });
 
 export const CoachRequest = z.object({

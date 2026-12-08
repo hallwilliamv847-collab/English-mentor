@@ -2,10 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ModelStatus } from "@/components/ModelStatus";
 import { TopicLevelPicker } from "@/components/TopicLevelPicker";
-import { LevelMeter, useRecorder } from "@/components/useRecorder";
+import { useHandsFree } from "@/components/useHandsFree";
 import { postJSON, postStream } from "@/lib/api";
 import { analyze, loadModel } from "@/lib/audio/engine";
-import { speak, stopSpeaking } from "@/lib/audio/tts";
+import { SentenceSpeaker, stopSpeaking } from "@/lib/audio/tts";
 import { LIMITS } from "@/lib/config";
 import { voiceSummary, type VoiceSummary } from "@/lib/scoring/voice";
 import { newId, store, useSettings } from "@/lib/store";
@@ -19,23 +19,34 @@ interface Msg {
   coaching?: ChatCoachPoint[] | "loading" | "error";
 }
 
+/** Where a hands-free voice turn is. */
+type Phase = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
+
 export default function ChatPage() {
   const [settings, updateSettings] = useSettings();
   const topic = settings.lastTopic;
   const level = settings.defaultLevel;
+  const voiceMode = settings.chatMode === "voice";
 
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[] | "loading" | null>(null);
-  const [transcribing, setTranscribing] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
-  const pendingVoice = useRef<VoiceSummary | null>(null);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [paused, setPaused] = useState(false);
+
   const sessionId = useRef<string>("");
   const abort = useRef<AbortController | null>(null);
+  const speaker = useRef<SentenceSpeaker | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const msgsRef = useRef<Msg[]>([]);
+  // Latest values for async code (replies finish long after the render that started them).
+  const live = useRef({ voiceMode, settings });
+  useEffect(() => {
+    live.current = { voiceMode, settings };
+  });
 
   const setMsgs = (fn: (m: Msg[]) => Msg[]) => {
     setMessages((prev) => {
@@ -54,10 +65,30 @@ export default function ChatPage() {
     void startChat();
     return () => {
       abort.current?.abort();
-      stopSpeaking();
+      speaker.current?.cancel();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topic, level]);
+
+  /** Back to the learner's turn (voice mode) once the partner is done. */
+  function yourTurn() {
+    setPhase(live.current.voiceMode ? "listening" : "idle");
+  }
+
+  function setMode(mode: "type" | "voice") {
+    if (mode === settings.chatMode) return;
+    updateSettings({ chatMode: mode });
+    setSuggestions(null);
+    setError(null);
+    if (mode === "voice") {
+      setPaused(false);
+      loadModel(settings.whisperModel).catch(() => {});
+      if (!streaming) setPhase("listening");
+    } else {
+      speaker.current?.cancel();
+      setPhase("idle");
+    }
+  }
 
   function save() {
     const msgs = msgsRef.current;
@@ -74,34 +105,49 @@ export default function ChatPage() {
     store.updateHistory(session);
   }
 
-  async function streamReply(history: Msg[]) {
+  /**
+   * Stream the partner's reply. Resolves when the text is complete; `spoken` resolves when
+   * the partner has finished saying it (voice mode or read-aloud), sentence by sentence.
+   */
+  async function streamReply(history: Msg[]): Promise<{ spoken: Promise<void> }> {
     abort.current?.abort();
+    speaker.current?.cancel();
     const ac = new AbortController();
     abort.current = ac;
+    const { voiceMode: voice, settings: s } = live.current;
+    const talk = voice || s.readAloud ? new SentenceSpeaker({ voiceName: s.voiceName, rate: s.speechRate }) : null;
+    speaker.current = talk;
+
     setStreaming(true);
     setError(null);
+    if (voice) setPhase("thinking");
     setMsgs((m) => [...m, { role: "assistant", text: "" }]);
+    let spoken: Promise<void> = Promise.resolve();
     try {
       const full = await postStream(
         "/api/chat",
         { topic, level, messages: history.slice(-LIMITS.chatHistoryMessages).map(({ role, text }) => ({ role, text })) },
-        (text) =>
+        (text) => {
+          if (voice) setPhase("speaking");
+          talk?.feed(text);
           setMsgs((m) => {
             const copy = [...m];
             copy[copy.length - 1] = { role: "assistant", text };
             return copy;
-          }),
+          });
+        },
         ac.signal,
       );
-      if (settings.readAloud && full.trim()) void speak(full, { voiceName: settings.voiceName, rate: settings.speechRate });
+      if (talk) spoken = talk.finish(full);
     } catch (e) {
-      if ((e as Error).name === "AbortError") return;
+      if ((e as Error).name === "AbortError") return { spoken };
       setError((e as Error).message);
       setMsgs((m) => (m[m.length - 1]?.role === "assistant" && !m[m.length - 1].text ? m.slice(0, -1) : m));
     } finally {
       if (abort.current === ac) setStreaming(false);
       save();
     }
+    return { spoken };
   }
 
   async function startChat() {
@@ -110,26 +156,29 @@ export default function ChatPage() {
     setMsgs(() => []);
     setSuggestions(null);
     setInput("");
-    await streamReply([]);
+    const { spoken } = await streamReply([]);
+    await spoken;
+    if (abort.current?.signal.aborted === false) yourTurn();
   }
 
-  async function send(text: string, viaVoice = false) {
+  async function send(text: string, voice: VoiceSummary | null = null) {
     const clean = text.trim().slice(0, LIMITS.chatMessageChars);
     if (!clean || streaming) return;
     stopSpeaking();
     setInput("");
     setSuggestions(null);
-    const voice = viaVoice ? pendingVoice.current : null;
-    pendingVoice.current = null;
     const prev = msgsRef.current;
     const lastAssistant = [...prev].reverse().find((m) => m.role === "assistant")?.text;
-    const userMsg: Msg = { role: "user", text: clean, viaVoice, coaching: "loading" };
+    const userMsg: Msg = { role: "user", text: clean, viaVoice: voice !== null, coaching: "loading" };
     const history = [...prev, userMsg];
     setMsgs(() => history);
     const userIndex = history.length - 1;
 
-    // Coaching runs in parallel with the reply.
-    postJSON<{ points: ChatCoachPoint[] }>("/api/corrections", {
+    // Reply first: the local model answers one request at a time, so coaching waits until
+    // the partner's reply is written (it's checked while the partner is still speaking).
+    const ac = abort.current;
+    const { spoken } = await streamReply(history);
+    void postJSON<{ points: ChatCoachPoint[] }>("/api/corrections", {
       topic,
       level,
       message: clean,
@@ -140,28 +189,32 @@ export default function ChatPage() {
       .catch(() => setMsgs((m) => m.map((x, i) => (i === userIndex ? { ...x, coaching: "error" } : x))))
       .finally(save);
 
-    await streamReply(history);
+    await spoken;
+    if (abort.current !== ac) yourTurn();
   }
 
-  const rec = useRecorder(async (samples) => {
-    setTranscribing(true);
-    try {
-      await loadModel(settings.whisperModel);
-      const { transcription, pitchTrack } = await analyze(samples);
-      const text = transcription.text.trim();
-      if (!text) {
-        setError("I couldn't make out any words. Try again a bit closer to the mic.");
-        return;
+  // ---- Hands-free voice ----
+  const mic = useHandsFree({
+    on: voiceMode && !paused,
+    armed: voiceMode && !paused && phase === "listening",
+    onUtterance: async (samples) => {
+      setPhase("transcribing");
+      try {
+        await loadModel(settings.whisperModel);
+        const { transcription, pitchTrack } = await analyze(samples);
+        const text = transcription.text.trim();
+        // Whisper hears "you" / "Thank you." in near-silence; treat tiny results as noise.
+        if (!text || /^(you|thank you)[.!]?$/i.test(text)) {
+          setPhase("listening");
+          return;
+        }
+        await send(text, voiceSummary(transcription, pitchTrack));
+      } catch (e) {
+        setError(`Couldn't transcribe: ${(e as Error).message}`);
+        setPhase("listening");
       }
-      pendingVoice.current = voiceSummary(transcription, pitchTrack);
-      if (settings.autoSendVoice) void send(text, true);
-      else setInput(text);
-    } catch (e) {
-      setError(`Couldn't transcribe: ${(e as Error).message}`);
-    } finally {
-      setTranscribing(false);
-    }
-  }, 60);
+    },
+  });
 
   async function helpMeSay() {
     setSuggestions("loading");
@@ -183,14 +236,46 @@ export default function ChatPage() {
     .filter(({ m }) => m.role === "user")
     .reverse();
 
+  const voiceStatus = paused
+    ? "Paused. Press Resume when you're ready."
+    : mic.error
+      ? mic.error
+      : !mic.ready
+        ? "Starting the microphone…"
+        : phase === "listening"
+          ? mic.hearing
+            ? "Listening… just stop talking when you're done."
+            : "Your turn. Just start talking!"
+          : phase === "transcribing"
+            ? "Got it. Writing down what you said…"
+            : phase === "thinking"
+              ? "Thinking…"
+              : phase === "speaking"
+                ? "Your partner is talking…"
+                : "…";
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">💬 Chat Partner</h1>
-        <ModelStatus />
+        {voiceMode && <ModelStatus />}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="mr-2 inline-flex rounded-lg border border-zinc-300 p-0.5" role="group" aria-label="Chat mode">
+          {(["type", "voice"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              aria-pressed={settings.chatMode === m}
+              className={`rounded-md px-3 py-1 font-medium ${
+                settings.chatMode === m ? "bg-indigo-600 text-white" : "text-zinc-700 hover:bg-zinc-50"
+              }`}
+            >
+              {m === "type" ? "⌨️ Type" : "🎙️ Voice"}
+            </button>
+          ))}
+        </div>
         <span className="text-zinc-600">
           Topic: <b className="text-indigo-700">{topic}</b> · Level: <b className="text-indigo-700">{level}</b>
         </span>
@@ -202,7 +287,7 @@ export default function ChatPage() {
         </button>
       </div>
       {showPicker && (
-        <div className="rounded-xl border border-zinc-200 bg-white p-4">
+        <div className="rounded-xl border border-zinc-200 bg-surface p-4">
           <TopicLevelPicker
             topic={topic}
             level={level}
@@ -215,9 +300,9 @@ export default function ChatPage() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+      <div className="grid gap-4 md:grid-cols-[1fr_280px] lg:grid-cols-[1fr_320px]">
         {/* Conversation */}
-        <div className="flex h-[65vh] flex-col rounded-xl border border-zinc-200 bg-white">
+        <div className="flex h-[65vh] flex-col rounded-xl border border-zinc-200 bg-surface">
           <div className="flex-1 space-y-3 overflow-y-auto p-4" data-explainable>
             {messages.map((m, i) => (
               <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
@@ -234,79 +319,103 @@ export default function ChatPage() {
             ))}
             {Array.isArray(suggestions) && (
               <div className="space-y-2 rounded-xl border border-dashed border-indigo-300 p-3">
-                <p className="text-xs font-medium text-indigo-700">You could say… (click to use, then say it out loud!)</p>
-                {suggestions.map((s, i) => (
-                  <button
-                    key={i}
-                    onClick={() => {
-                      setInput(s);
-                      setSuggestions(null);
-                    }}
-                    className="block w-full rounded-lg bg-indigo-50 px-3 py-2 text-left text-sm text-indigo-900 hover:bg-indigo-100"
-                  >
-                    {s}
-                  </button>
-                ))}
+                <p className="text-xs font-medium text-indigo-700">
+                  {voiceMode ? "You could say… (just say it out loud!)" : "You could say… (click to use, then say it out loud!)"}
+                </p>
+                {suggestions.map((s, i) =>
+                  voiceMode ? (
+                    <p key={i} className="rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+                      {s}
+                    </p>
+                  ) : (
+                    <button
+                      key={i}
+                      onClick={() => {
+                        setInput(s);
+                        setSuggestions(null);
+                      }}
+                      className="block w-full rounded-lg bg-indigo-50 px-3 py-2 text-left text-sm text-indigo-900 hover:bg-indigo-100"
+                    >
+                      {s}
+                    </button>
+                  ),
+                )}
               </div>
             )}
             <div ref={bottom} />
           </div>
 
           {error && <p className="mx-4 mb-2 rounded bg-red-50 p-2 text-sm text-red-700">{error}</p>}
-          {rec.error && <p className="mx-4 mb-2 rounded bg-red-50 p-2 text-sm text-red-700">{rec.error}</p>}
 
-          <form
-            className="flex items-center gap-2 border-t border-zinc-200 p-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void send(input, pendingVoice.current !== null);
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                stopSpeaking();
-                void rec.toggle();
+          {voiceMode ? (
+            <div className="flex flex-col items-center gap-3 border-t border-zinc-200 p-4">
+              <VoiceOrb phase={paused || mic.error ? "idle" : phase} hearing={mic.hearing} level={mic.level} />
+              <p className="text-center text-sm text-zinc-700" aria-live="polite">
+                {voiceStatus}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  onClick={() => {
+                    if (paused) {
+                      setPaused(false);
+                      if (!streaming) setPhase("listening");
+                    } else {
+                      setPaused(true);
+                      speaker.current?.cancel();
+                    }
+                  }}
+                  className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50"
+                >
+                  {paused ? "▶️ Resume" : "⏸ Pause"}
+                </button>
+                <button
+                  type="button"
+                  onClick={helpMeSay}
+                  disabled={streaming || suggestions === "loading"}
+                  className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50 disabled:opacity-50"
+                >
+                  {suggestions === "loading" ? "…" : "💡 Help me say it"}
+                </button>
+              </div>
+              <p className="text-xs text-zinc-400">Tip: use headphones so the mic doesn&apos;t hear your partner.</p>
+            </div>
+          ) : (
+            <form
+              className="flex items-center gap-2 border-t border-zinc-200 p-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void send(input);
               }}
-              disabled={transcribing}
-              title={rec.recording ? "Stop recording" : "Talk"}
-              className={`h-10 w-10 shrink-0 rounded-full text-white disabled:opacity-50 ${
-                rec.recording ? "bg-red-500" : "bg-emerald-600 hover:bg-emerald-700"
-              }`}
             >
-              {rec.recording ? "⏹" : "🎤"}
-            </button>
-            {rec.recording && <LevelMeter level={rec.level} />}
-            <input
-              value={transcribing ? "Transcribing…" : input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                if (!e.target.value) pendingVoice.current = null;
-              }}
-              disabled={transcribing}
-              maxLength={LIMITS.chatMessageChars}
-              placeholder={rec.recording ? "Listening… press ⏹ when done" : "Type or press 🎤 to talk"}
-              className="flex-1 rounded-lg border border-zinc-300 px-3 py-2"
-            />
-            <button
-              type="button"
-              onClick={helpMeSay}
-              disabled={streaming || suggestions === "loading"}
-              className="rounded-lg border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-50 disabled:opacity-50"
-            >
-              {suggestions === "loading" ? "…" : "💡 Help me say it"}
-            </button>
-            <button
-              disabled={!input.trim() || streaming || transcribing}
-              className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              Send
-            </button>
-          </form>
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                maxLength={LIMITS.chatMessageChars}
+                placeholder="Type your message…"
+                className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-3 py-2"
+              />
+              <button
+                type="button"
+                onClick={helpMeSay}
+                disabled={streaming || suggestions === "loading"}
+                className="rounded-lg border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-50 disabled:opacity-50"
+                title="Help me say it"
+              >
+                {suggestions === "loading" ? "…" : "💡"}
+                <span className="hidden sm:inline"> Help me say it</span>
+              </button>
+              <button
+                disabled={!input.trim() || streaming}
+                className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                Send
+              </button>
+            </form>
+          )}
         </div>
 
         {/* Coaching side panel */}
-        <aside className="h-[65vh] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-4" data-explainable>
+        <aside className="h-[65vh] overflow-y-auto rounded-xl border border-zinc-200 bg-surface p-4" data-explainable>
           <p className="mb-3 font-semibold">📋 Coaching</p>
           {coachingItems.length === 0 && (
             <p className="text-sm text-zinc-500">Tips on grammar, wording, tone and delivery will show up here as you chat.</p>
@@ -334,6 +443,33 @@ export default function ChatPage() {
           </div>
         </aside>
       </div>
+    </div>
+  );
+}
+
+/** Big status circle for voice mode: pulses with your voice while it's your turn. */
+function VoiceOrb({ phase, hearing, level }: { phase: Phase; hearing: boolean; level: number }) {
+  const color =
+    phase === "listening"
+      ? hearing
+        ? "bg-emerald-500"
+        : "bg-emerald-400"
+      : phase === "speaking"
+        ? "bg-indigo-500"
+        : phase === "idle"
+          ? "bg-zinc-300"
+          : "bg-amber-400";
+  const icon = phase === "listening" ? "🎙️" : phase === "speaking" ? "🔊" : phase === "idle" ? "⏸" : "💭";
+  const scale = phase === "listening" ? 1 + level * 0.35 : 1;
+  return (
+    <div
+      className={`flex h-20 w-20 items-center justify-center rounded-full text-3xl text-white shadow-md transition-transform duration-100 ${color} ${
+        phase === "thinking" || phase === "transcribing" || phase === "speaking" ? "animate-pulse" : ""
+      }`}
+      style={{ transform: `scale(${scale})` }}
+      aria-hidden
+    >
+      {icon}
     </div>
   );
 }

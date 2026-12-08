@@ -30,7 +30,7 @@ export function TopicLevelPicker({
               className={`rounded-full border px-3 py-1 text-sm ${
                 t === topic
                   ? "border-indigo-600 bg-indigo-600 text-white"
-                  : "border-zinc-300 bg-white text-zinc-700 hover:border-indigo-400"
+                  : "border-zinc-300 bg-surface text-zinc-700 hover:border-indigo-400"
               }`}
             >
               {t}
@@ -64,7 +64,7 @@ export function TopicLevelPicker({
               key={l.id}
               onClick={() => onChange({ topic, level: l.id })}
               className={`rounded-lg border px-3 py-2 text-left ${
-                l.id === level ? "border-indigo-600 bg-indigo-50" : "border-zinc-300 bg-white hover:border-indigo-400"
+                l.id === level ? "border-indigo-600 bg-indigo-50" : "border-zinc-300 bg-surface hover:border-indigo-400"
               }`}
             >
               <span className="block text-sm font-medium">{l.label}</span>

@@ -16,6 +16,8 @@ export async function POST(req: Request) {
       user: parts.join("\n\n"),
       schema: CorrectionsOutput,
       effort: "low",
+      priority: "low", // background coaching: never hold up a reply or a lookup
+      localMaxTokens: 600,
     });
     return Response.json({ points: out.points.slice(0, 3) });
   } catch (err) {

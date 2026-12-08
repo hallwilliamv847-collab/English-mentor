@@ -7,6 +7,14 @@ import { MarkLegend, ScriptView } from "@/components/ScriptView";
 import { TopicLevelPicker } from "@/components/TopicLevelPicker";
 import { LevelMeter, useRecorder } from "@/components/useRecorder";
 import { postJSON } from "@/lib/api";
+import {
+  cancelPreparedScript,
+  fetchScript,
+  prepareNextScript,
+  scriptKey,
+  takePreparedScript,
+  type ScriptProgress,
+} from "@/lib/scriptClient";
 import { loadModel } from "@/lib/audio/engine";
 import { speak, stopSpeaking } from "@/lib/audio/tts";
 import { LIMITS } from "@/lib/config";
@@ -29,6 +37,7 @@ export default function ReadPage() {
   const [coachState, setCoachState] = useState<"idle" | "loading" | "stale" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const [retryIndex, setRetryIndex] = useState<number | null>(null);
+  const [phrasesPending, setPhrasesPending] = useState(false);
   const attemptId = useRef<string | null>(null);
   const focus = useRef<{ words?: string[]; skill?: CoachCategory } | null>(null);
 
@@ -42,9 +51,19 @@ export default function ReadPage() {
         void generate();
       } catch {}
     }
-    return () => stopSpeaking();
+    return () => {
+      stopSpeaking();
+      // Don't keep the local model busy with a script nobody will read (e.g. after going to Chat).
+      cancelPreparedScript();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const recentTitles = () =>
+    store
+      .listHistory({ kind: "read", topic })
+      .slice(0, 5)
+      .map((a) => (a as ScriptAttempt).script.title);
 
   async function generate() {
     setError(null);
@@ -52,26 +71,37 @@ export default function ReadPage() {
     setResult(null);
     setCoaching(null);
     setCoachState("idle");
+    setPhrasesPending(true);
+    setKnownPhrases([]);
     attemptId.current = null;
+    // Show sentences as they're written; reading and recording can start once all are in.
+    const onProgress = (p: ScriptProgress) => {
+      setScript({ title: p.title, sentences: p.sentences, phrases: [] });
+      if (p.ready) setPhase("ready");
+    };
     try {
-      const recent = store
-        .listHistory({ kind: "read", topic })
-        .slice(0, 5)
-        .map((a) => (a as ScriptAttempt).script.title);
-      const s = await postJSON<Script>("/api/script", {
-        topic,
-        level,
-        avoidTitles: recent,
-        focusWords: focus.current?.words,
-        focusSkill: focus.current?.skill,
-      });
+      const focused = focus.current;
       focus.current = null;
+      // A script prepared in the background (same topic and level) is often already done.
+      const prepared = focused ? null : takePreparedScript(scriptKey(topic, level), onProgress);
+      let s: Script;
+      try {
+        if (!prepared) throw new Error("none prepared");
+        s = await prepared;
+      } catch {
+        s = await fetchScript(
+          { topic, level, avoidTitles: recentTitles(), focusWords: focused?.words, focusSkill: focused?.skill },
+          onProgress,
+        );
+      }
       setScript(s);
       setKnownPhrases(s.phrases);
-      setPhase("ready");
+      setPhase((p) => (p === "generating" ? "ready" : p));
     } catch (e) {
       setError((e as Error).message);
       setPhase(script ? "ready" : "idle");
+    } finally {
+      setPhrasesPending(false);
     }
   }
 
@@ -83,6 +113,8 @@ export default function ReadPage() {
       setCoachState("idle");
       const prev = store.listHistory({ kind: "read" }).find((x) => x.id === id) as ScriptAttempt | undefined;
       if (prev) store.updateHistory({ ...prev, result: r, coaching: c });
+      // While they look at the coaching and practise, quietly prepare the next script.
+      prepareNextScript({ topic, level, avoidTitles: recentTitles() });
     } catch (e) {
       setCoachState("error");
       setError((e as Error).message);
@@ -153,7 +185,7 @@ export default function ReadPage() {
         <ModelStatus />
       </div>
 
-      <details className="rounded-xl border border-zinc-200 bg-white p-4" open={!script}>
+      <details className="rounded-xl border border-zinc-200 bg-surface p-4" open={!script}>
         <summary className="cursor-pointer text-sm font-medium text-zinc-700">
           Topic: <span className="text-indigo-700">{topic}</span> · Level: <span className="text-indigo-700">{level}</span>
         </summary>
@@ -171,7 +203,7 @@ export default function ReadPage() {
         <button
           onClick={generate}
           disabled={busy}
-          className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
         >
           {phase === "generating" ? "Writing a script…" : script ? "🔄 Another script" : "✨ Get a script"}
         </button>
@@ -209,7 +241,7 @@ export default function ReadPage() {
             busy={busy}
           />
 
-          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-zinc-200 bg-white p-4">
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-zinc-200 bg-surface p-4">
             <button
               onClick={() => {
                 stopSpeaking();
@@ -217,13 +249,22 @@ export default function ReadPage() {
               }}
               disabled={(busy && !full.recording) || retry.recording}
               className={`rounded-full px-6 py-3 font-semibold text-white disabled:opacity-50 ${
-                full.recording ? "bg-red-500 hover:bg-red-600" : "bg-emerald-600 hover:bg-emerald-700"
+                full.recording ? "bg-red-500 hover:bg-red-600" : "bg-emerald-600 hover:bg-emerald-500"
               }`}
             >
               {full.recording ? `⏹ Stop (${full.seconds}s / ${LIMITS.maxRecordingSeconds}s)` : result ? "🎤 Read it again" : "🎤 Start reading"}
             </button>
             {(full.recording || retry.recording) && <LevelMeter level={full.recording ? full.level : retry.level} />}
             {phase === "analyzing" && <span className="text-sm text-zinc-500">Listening back to you… ⏳</span>}
+            {phase === "generating" && (
+              <span className="text-sm text-zinc-500">
+                Still writing… {script.sentences.length ? `${script.sentences.length} sentence${script.sentences.length > 1 ? "s" : ""} so far. ` : ""}
+                You can start practising in your head!
+              </span>
+            )}
+            {phase !== "generating" && phrasesPending && (
+              <span className="text-xs text-zinc-400">Adding phrase underlines…</span>
+            )}
             {!result && !full.recording && phase === "ready" && (
               <span className="text-sm text-zinc-500">Read the whole script out loud, then press stop.</span>
             )}

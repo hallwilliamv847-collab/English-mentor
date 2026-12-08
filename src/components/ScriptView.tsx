@@ -64,7 +64,7 @@ export function ScriptView({
           <div
             key={i}
             data-explain-context={s.text}
-            className={`group rounded-xl border p-3 ${isActive ? "border-red-300 bg-red-50" : "border-zinc-200 bg-white"}`}
+            className={`group rounded-xl border p-3 ${isActive ? "border-red-300 bg-red-50" : "border-zinc-200 bg-surface"}`}
           >
             <p className="text-lg leading-relaxed">
               {sr

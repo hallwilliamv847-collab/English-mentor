@@ -2,7 +2,7 @@
 // Phrase explainer: Alt+click a word, or select a phrase and press the shortcut (default Alt+X).
 // Works inside any element marked with data-explainable; context comes from the closest [data-explain-context].
 import { useEffect, useRef, useState } from "react";
-import { postJSON } from "@/lib/api";
+import { postLines } from "@/lib/api";
 import { cleanWord } from "@/lib/scoring/normalize";
 import { isTypingTarget, matchesCombo } from "@/lib/shortcuts";
 import { useSettings } from "@/lib/store";
@@ -16,6 +16,14 @@ export function setKnownPhrases(phrases: ScriptPhrase[]) {
 }
 function normPhrase(s: string) {
   return s.split(/\s+/).map(cleanWord).filter(Boolean).join(" ");
+}
+
+// Answers already fetched this session, keyed by phrase + context (repeat clicks are instant).
+const answered = new Map<string, Explanation>();
+const MAX_ANSWERED = 200;
+function remember(key: string, data: Explanation) {
+  if (answered.size >= MAX_ANSWERED) answered.delete(answered.keys().next().value as string);
+  answered.set(key, data);
 }
 
 interface PopupState {
@@ -80,17 +88,33 @@ export function ExplainerProvider() {
 
     const explain = (phrase: string, context: string, x: number, y: number) => {
       const id = ++reqId.current;
-      // Show the script's own meaning instantly when we have it; fetch the full explanation (with example) anyway.
-      const k = known.get(normPhrase(phrase));
-      const quick: Explanation | undefined = k ? { meaning: k.meaning, example: "", kind: k.kind } : undefined;
-      setPopup({ phrase, x, y, loading: true, data: quick });
-      postJSON<Explanation>("/api/explain", { phrase, context })
+      const norm = normPhrase(phrase);
+      // The script generator already explained this phrase: show it instantly, no request.
+      const k = known.get(norm);
+      if (k) {
+        setPopup({ phrase, x, y, loading: false, data: { meaning: k.meaning, example: "", kind: k.kind } });
+        return;
+      }
+      const key = `${norm}|${context}`;
+      const cached = answered.get(key);
+      if (cached) {
+        setPopup({ phrase, x, y, loading: false, data: cached });
+        return;
+      }
+      setPopup({ phrase, x, y, loading: true });
+      // The meaning streams in first; the example follows a few seconds later.
+      postLines<Explanation>("/api/explain", { phrase, context }, (partial) => {
+        if (id === reqId.current && partial.meaning) {
+          setPopup({ phrase, x, y, loading: true, data: { meaning: partial.meaning, example: "", kind: "" as Explanation["kind"] } });
+        }
+      })
         .then((data) => {
+          remember(key, data);
           if (id === reqId.current) setPopup({ phrase, x, y, loading: false, data });
         })
         .catch((err: Error) => {
           if (id === reqId.current)
-            setPopup({ phrase, x, y, loading: false, data: quick, error: quick ? undefined : err.message });
+            setPopup({ phrase, x, y, loading: false, error: err.message });
         });
     };
 
@@ -138,7 +162,7 @@ export function ExplainerProvider() {
     <div
       role="dialog"
       aria-label={`Meaning of ${popup.phrase}`}
-      className="fixed z-50 w-80 rounded-xl border border-zinc-200 bg-white p-4 shadow-xl"
+      className="fixed z-50 w-80 rounded-xl border border-zinc-200 bg-surface p-4 shadow-xl"
       style={{ left: Math.max(8, left - 20), top: popup.y + 14 }}
     >
       <div className="mb-1 flex items-start justify-between gap-2">
@@ -149,14 +173,18 @@ export function ExplainerProvider() {
       </div>
       {popup.data && (
         <>
-          <span className="mb-2 inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
-            {KIND_LABEL[popup.data.kind] ?? popup.data.kind}
-          </span>
+          {popup.data.kind && (
+            <span className="mb-2 inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+              {KIND_LABEL[popup.data.kind] ?? popup.data.kind}
+            </span>
+          )}
           <p className="text-sm text-zinc-800">{popup.data.meaning}</p>
           {popup.data.example && <p className="mt-2 text-sm italic text-zinc-500">e.g. “{popup.data.example}”</p>}
         </>
       )}
-      {popup.loading && <p className="mt-1 text-sm text-zinc-400">Looking it up…</p>}
+      {popup.loading && (
+        <p className="mt-1 text-sm text-zinc-400">{popup.data ? "Adding an example…" : "Looking it up…"}</p>
+      )}
       {popup.error && <p className="text-sm text-red-600">{popup.error}</p>}
     </div>
   );

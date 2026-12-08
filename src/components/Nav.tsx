@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ThemeButton } from "./Theme";
 
 const LINKS = [
   { href: "/read", label: "Read & Score" },
@@ -12,7 +13,7 @@ const LINKS = [
 export function Nav() {
   const path = usePathname();
   return (
-    <header className="border-b border-zinc-200 bg-white">
+    <header className="border-b border-zinc-200 bg-surface">
       <nav className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-3">
         <Link href="/" className="text-lg font-bold text-indigo-600">
           EnglishMentor
@@ -30,6 +31,7 @@ export function Nav() {
             </Link>
           ))}
         </div>
+        <ThemeButton />
       </nav>
     </header>
   );

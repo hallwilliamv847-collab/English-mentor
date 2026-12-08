@@ -14,7 +14,7 @@ The language throughout is **very spoken English**: contractions, fillers, every
 ### Goals
 - Make speaking practice feel like talking to a friend, not taking a test.
 - Give concrete feedback on pronunciation, intonation, rhythm/fluency, tone and grammar that the user can act on immediately.
-- Keep it free to run apart from Claude API usage (no paid speech services).
+- Free to run by default: a local model via Ollama answers all routes offline. Claude is an optional, paid upgrade (no paid speech services either way).
 - Keep the user's audio private (all audio processing runs in the browser).
 
 ### Non-goals for V1
@@ -40,8 +40,8 @@ The language throughout is **very spoken English**: contractions, fillers, every
 |---|---|
 | Framework | Next.js (App Router) + TypeScript |
 | Styling | Tailwind CSS |
-| LLM | Claude via official `@anthropic-ai/sdk`, called only from server route handlers |
-| Default model | `claude-opus-5-5` (configurable in one place, e.g. `claude-haiku-5-5` for lower cost) |
+| LLM | Switchable with `LLM_PROVIDER`, always called only from server route handlers: `local` (default) = an open-weight model run by Ollama on the user's PC, free and offline; `claude` = Claude via official `@anthropic-ai/sdk` |
+| Default models | Local: `gemma3:4b` (fits a 4 GB GPU; override with `OLLAMA_MODEL`). Claude: `claude-opus-5-5`. Both set in `src/lib/config.ts` |
 | Speech-to-text | Whisper running in the browser via Transformers.js (WebGPU when available, WASM fallback), in a Web Worker |
 | Pitch / loudness analysis | Web Audio API + a pitch detector (YIN or autocorrelation) in a Web Worker |
 | Text-to-speech | Browser `speechSynthesis` (optional feature, off by default) |
@@ -154,10 +154,12 @@ Claude writes a script for the selected topic and level using very spoken Englis
   }
   ```
 - `phrases` feeds the underline and explainer (F17); `intonation` and `stress` feed intonation scoring (F14).
+- Delivery (`/api/script` streams JSON lines): with the local model, sentences appear one by one as they're written; reading/recording unlocks once all sentences are in; the phrase list is a second, smaller request and the underlines appear when it finishes. With Claude the whole script arrives at once.
 - [ ] No sentence over ~20 words; avoid rare proper nouns and digits that Whisper may format inconsistently.
 
 #### F10 — Another script
 - Regenerates a new script for the same topic/level; avoids repeating the last 5 script titles.
+- After a reading is scored and coached, the next script for the same topic and level is prepared in the background (lowest priority on the local model), so "Another script" is often instant. Leaving Read & Score or changing topic/level cancels it.
 
 #### F11 — Listen first
 - Plays the whole script or one sentence via TTS. Only visible when read-aloud is on.
@@ -224,8 +226,10 @@ Input: script, transcript, alignment, scores, pitch summary, level. Output is gr
 - Never lectures in the main chat; coaching goes to the side panel (F22).
 
 #### F19 — Voice or typing
-- Hold-to-talk mic button (or tap to start/stop). Whisper transcribes after release; the user can edit before sending, or enable auto-send.
-- A text box is always available.
+- Two modes, switched with **⌨️ Type / 🎙️ Voice** buttons; the choice is remembered (`chatMode` setting).
+- **Type:** text box, Send and "Help me say it".
+- **Voice (hands-free, like a real call):** no text box, Send or Talk button. The mic stays open; an in-browser voice detector starts a turn when the learner speaks and ends it after ~1 s of silence, then Whisper transcribes and the message is sent automatically. The partner's reply is read aloud sentence by sentence as it streams (voice mode always speaks, whatever the read-aloud setting). The mic ignores audio while the partner is thinking or talking, then listens again. Pause/Resume and "Help me say it" stay available. V1 has no barge-in (the learner waits for the partner to finish); headphones are recommended.
+- In both modes the partner's reply is generated first and the coaching check runs after it, so replies aren't slowed down.
 
 #### F20 — Streaming replies
 - Claude replies stream word by word into the chat.
@@ -273,10 +277,17 @@ For each user message, a separate structured-output call returns coaching points
 
 ### 5.5 Behind the scenes
 
-#### F30 — Server-only Claude calls, configurable model
-- All Claude calls go through Next.js route handlers. No key or SDK in client bundles.
+#### Theme
+- Light / Dark / System (default System, follows Windows). Sun/moon button in the nav bar cycles Light → Dark → System; also in Settings → Appearance.
+- Dark mode swaps the Tailwind palette under a `.dark` class (greys flip; accent tints flip; button fills keep their colour) and cards use a `surface` colour instead of white.
+- A small script in `<head>` applies the saved theme before first paint (no white flash). It reads the setting straight from localStorage, the one exception to "storage only through the `Store`".
+
+#### F30 — Server-only model calls, configurable provider and model
+- All model calls (Claude or local) go through Next.js route handlers. No key or SDK in client bundles.
+- `LLM_PROVIDER=local` (default) uses Ollama at `OLLAMA_URL` (default `http://localhost:11434`) with JSON-schema structured output; `LLM_PROVIDER=claude` uses the Claude API.
+- If Ollama isn't running or the model isn't downloaded, routes return a friendly message telling the user to start Ollama or run `ollama pull <model>`.
 - Basic per-IP rate limiting and input length limits on every route.
-- Model ID defined in one config file (`src/lib/config.ts`). Default `claude-opus-5-5`.
+- Model IDs and the default provider defined in one config file (`src/lib/config.ts`). Defaults: local `gemma3:4b`, Claude `claude-opus-5-5`.
 
 ---
 

@@ -20,13 +20,16 @@ The full product and technical spec is in [docs/spec.md](docs/spec.md). Read it 
   - In Read & Score, grammar applies only when the user changed the script's words.
   - Intonation comes from an in-browser pitch detector on the recording (an estimate: monotone speech, questions that don't rise, missing stress). Whisper alone gives only text and timings.
   - Tone is judged by Claude from the words, plus speed and pitch when spoken.
-- **Read-aloud (TTS) is optional and off by default.**
+- **Read-aloud (TTS) is optional and off by default** for scripts and typed chat. **Voice chat mode always speaks** its replies.
+- **Chat Partner has Type and Voice modes** (spec F19). Voice mode is hands-free: voice activity detection (`src/lib/audio/vad.ts`) ends a turn after ~1 s of silence and sends it automatically; the mic ignores audio while the partner thinks or speaks; no barge-in in V1.
+- **Local model speed:** the model stays loaded (`LOCAL_KEEP_ALIVE`), local calls queue one at a time by priority (explainer and suggestions first, chat corrections last), and the explainer streams its meaning before the example.
+- **Free and local by default.** `LLM_PROVIDER=local` (the default) runs every route on an open-weight model through Ollama on the user's PC, offline and free. `LLM_PROVIDER=claude` switches to the Claude API. Both providers must keep working: every route goes through `structured()` / `chatStream()` in `src/lib/claude/server.ts`, never a provider directly.
 - **No login in V1.** Settings and history live in browser storage. Accounts may come later, so all storage goes through the `Store` interface (spec §4) — never call `localStorage`/IndexedDB directly from components.
 
 ## Stack
 
 - Next.js (App Router) + TypeScript + Tailwind CSS
-- Claude via the official `@anthropic-ai/sdk`, **server-side only** (Next.js route handlers)
+- LLM, **server-side only** (Next.js route handlers): local model via Ollama's HTTP API (default, no extra package), or Claude via the official `@anthropic-ai/sdk`
 - Speech-to-text: Whisper in the browser via Transformers.js, in a Web Worker (WebGPU, WASM fallback)
 - Pitch detection: Web Audio API, in the browser
 - TTS: browser `speechSynthesis`
@@ -36,6 +39,7 @@ The full product and technical spec is in [docs/spec.md](docs/spec.md). Read it 
 
 ```powershell
 npm install
+ollama pull gemma3:4b   # once, for the default local model (install Ollama from ollama.com)
 npm run dev      # http://localhost:3000
 npm run build
 npm run lint
@@ -47,8 +51,8 @@ npm test         # vitest (scoring, normalization, pitch)
 
 ## Code map
 
-- `src/app/api/*` — Claude routes (script, coach, chat [streamed], corrections, suggest, explain)
-- `src/lib/claude/` — server-only client, prompts, error mapping, rate limit
+- `src/app/api/*` — model routes (script, coach, chat [streamed], corrections, suggest, explain)
+- `src/lib/claude/` — server-only provider switch (`server.ts`), Ollama provider (`ollama.ts`), prompts, error mapping, rate limit
 - `src/lib/audio/` — recorder, Whisper/pitch worker manager (`engine.ts`), pitch tracker, TTS
 - `src/workers/` — Whisper and pitch Web Workers
 - `src/lib/scoring/` — normalization, alignment, scores, intonation, `Scorer` interface
@@ -57,15 +61,17 @@ npm test         # vitest (scoring, normalization, pitch)
 
 ## Architecture rules
 
-- **Never call Claude from the browser.** All Claude calls go through `src/app/api/*` route handlers. No key, no SDK in client bundles.
+- **Never call a model from the browser.** All Claude and Ollama calls go through `src/app/api/*` route handlers. No key, no SDK in client bundles.
 - **Audio never leaves the browser.** Only text (scripts, transcripts, scores, pitch summaries) is sent to the server.
-- **One place for the model ID:** `src/lib/config.ts`. Default `claude-opus-5-5`. Don't hard-code model IDs elsewhere.
+- **One place for model IDs and the default provider:** `src/lib/config.ts`. Defaults: local `gemma3:4b`, Claude `claude-opus-5-5`. Env overrides: `LLM_PROVIDER`, `OLLAMA_MODEL`, `OLLAMA_URL`, `OLLAMA_NUM_GPU` (`0` = CPU only, for GPUs whose driver is too old for Ollama's CUDA build). Don't hard-code model IDs elsewhere.
 - **Scoring sits behind a `Scorer` interface** so another engine (e.g. Azure) can replace it without UI changes.
-- **Storage sits behind a `Store` interface** so a server-backed version can be added with accounts.
+- **Storage sits behind a `Store` interface** so a server-backed version can be added with accounts. One exception: `src/lib/themeScript.ts` reads the theme from localStorage in `<head>` before React loads (prevents a white flash in dark mode).
+- **Dark mode** is a palette swap in `globals.css` under `.dark`. Use `bg-surface` (not `bg-white`) for cards and panels; keep `text-white` only on filled 400–600 buttons; don't use 700+ shades as backgrounds (they turn light in dark mode).
 - Run Whisper and heavy audio processing in Web Workers; keep the UI thread responsive.
 
 ## Claude API conventions
 
+- Local provider: pass the Zod schema as Ollama's `format` JSON schema and validate the reply with the same schema; `effort`, prompt caching and refusal fallbacks are Claude-only.
 - Use structured outputs (`output_config.format`) for JSON routes (script, coach, corrections, suggest, explain); stream the chat route.
 - Keep the shared system prompt (casual-English style guide) stable and first so prompt caching applies; put per-request content after it.
 - Pass user-provided text (custom topics, chat messages) as user content, never concatenated into the system prompt.
@@ -79,7 +85,8 @@ Everything Claude writes for the learner uses **very spoken English**: contracti
 
 ## Secrets
 
-- Local auth: `ant auth login` (picked up by the SDK automatically) or `ANTHROPIC_API_KEY` in `.env.local`.
+- The local provider needs no credentials.
+- Claude auth: `ant auth login` (picked up by the SDK automatically) or `ANTHROPIC_API_KEY` in `.env.local`.
 - `.env*` files are git-ignored (except `.env.example`). Never commit keys, and never print them in logs or chat.
 
 ## Git

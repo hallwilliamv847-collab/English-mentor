@@ -2,6 +2,7 @@
 // All persistence goes through the Store interface so a server-backed store can replace it later.
 import { useSyncExternalStore } from "react";
 import type { HistoryItem, Settings } from "./types";
+import { SETTINGS_KEY } from "./config";
 
 export const DEFAULT_SETTINGS: Settings = {
   whisperModel: "fast",
@@ -11,7 +12,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lastTopic: "Small talk",
   explainerEnabled: true,
   shortcuts: { explainWordModifier: "alt", explainSelection: "Alt+X" },
-  autoSendVoice: false,
+  chatMode: "type",
+  theme: "system",
 };
 
 export interface HistoryFilter {
@@ -29,7 +31,6 @@ export interface Store {
   clearHistory(): void;
 }
 
-const SETTINGS_KEY = "em.settings.v1";
 const HISTORY_KEY = "em.history.v1";
 const MAX_HISTORY = 300;
 

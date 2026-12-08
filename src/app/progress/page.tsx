@@ -32,11 +32,11 @@ function LineChart({ values }: { values: number[] }) {
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="h-40 w-full" role="img" aria-label="Overall score over time">
       {[25, 50, 75].map((g) => (
-        <line key={g} x1={10} x2={w - 10} y1={h - 10 - (g / 100) * (h - 20)} y2={h - 10 - (g / 100) * (h - 20)} stroke="#e4e4e7" />
+        <line key={g} x1={10} x2={w - 10} y1={h - 10 - (g / 100) * (h - 20)} y2={h - 10 - (g / 100) * (h - 20)} stroke="var(--color-zinc-200)" />
       ))}
-      <polyline points={pts.map((p) => p.join(",")).join(" ")} fill="none" stroke="#4f46e5" strokeWidth={2.5} />
+      <polyline points={pts.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--color-indigo-600)" strokeWidth={2.5} />
       {pts.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={3.5} fill="#4f46e5">
+        <circle key={i} cx={x} cy={y} r={3.5} fill="var(--color-indigo-600)">
           <title>{values[i]}</title>
         </circle>
       ))}
@@ -111,7 +111,7 @@ export default function ProgressPage() {
       <h1 className="text-2xl font-bold">📈 Progress</h1>
 
       {items.length === 0 ? (
-        <p className="rounded-xl border border-zinc-200 bg-white p-6 text-zinc-600">
+        <p className="rounded-xl border border-zinc-200 bg-surface p-6 text-zinc-600">
           Nothing here yet. Try a <Link href="/read" className="text-indigo-600 underline">reading</Link> or a{" "}
           <Link href="/chat" className="text-indigo-600 underline">chat</Link>!
         </p>
@@ -123,20 +123,20 @@ export default function ProgressPage() {
               <p className="text-2xl font-bold text-orange-600">🔥 {stats.streak} day{stats.streak === 1 ? "" : "s"}</p>
             </div>
             {(["overall", "accuracy", "fluency", "intonation"] as const).map((k) => (
-              <div key={k} className="rounded-xl border border-zinc-200 bg-white p-3">
+              <div key={k} className="rounded-xl border border-zinc-200 bg-surface p-3">
                 <p className="text-xs capitalize text-zinc-500">Avg {k} (last 10)</p>
                 <p className="text-2xl font-bold">{stats.averages[k] ?? "–"}</p>
               </div>
             ))}
           </section>
 
-          <section className="rounded-xl border border-zinc-200 bg-white p-4">
+          <section className="rounded-xl border border-zinc-200 bg-surface p-4">
             <p className="mb-2 font-semibold">Overall score trend</p>
             <LineChart values={stats.trend} />
           </section>
 
           <section className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-xl border border-zinc-200 bg-white p-4">
+            <div className="rounded-xl border border-zinc-200 bg-surface p-4">
               <p className="mb-2 font-semibold">Problem words</p>
               {stats.problemWords.length === 0 ? (
                 <p className="text-sm text-zinc-500">No problem words yet. Nice!</p>
@@ -151,14 +151,14 @@ export default function ProgressPage() {
                   </div>
                   <button
                     onClick={() => practice({ words: stats.problemWords.map(([w]) => w) })}
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700"
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-500"
                   >
                     🎯 Practice these words
                   </button>
                 </>
               )}
             </div>
-            <div className="rounded-xl border border-zinc-200 bg-white p-4">
+            <div className="rounded-xl border border-zinc-200 bg-surface p-4">
               <p className="mb-2 font-semibold">Skills to work on</p>
               {stats.catList.length === 0 ? (
                 <p className="text-sm text-zinc-500">Coaching tips will be counted here.</p>
@@ -175,7 +175,7 @@ export default function ProgressPage() {
                   {stats.weakest && (
                     <button
                       onClick={() => practice({ skill: stats.weakest })}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700"
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-500"
                     >
                       🎯 Practice {CATEGORY_LABELS[stats.weakest].toLowerCase()}
                     </button>
@@ -185,7 +185,7 @@ export default function ProgressPage() {
             </div>
           </section>
 
-          <section className="rounded-xl border border-zinc-200 bg-white p-4">
+          <section className="rounded-xl border border-zinc-200 bg-surface p-4">
             <div className="mb-3 flex items-center justify-between">
               <p className="font-semibold">History</p>
               <div className="flex gap-1 text-sm">

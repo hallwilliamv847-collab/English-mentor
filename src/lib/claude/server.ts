@@ -2,10 +2,28 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
-import { CLAUDE_MODEL } from "../config";
+import { CLAUDE_MODEL, DEFAULT_LLM_PROVIDER } from "../config";
+import {
+  localChatStream,
+  localStructured,
+  localStructuredStream,
+  LocalModelError,
+  parseLocalJson,
+  type LocalMessage,
+  type Priority,
+} from "./ollama";
+import { partialField } from "./partialJson";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/claude/server must not be imported in the browser");
+}
+
+export type Provider = "claude" | "local";
+
+/** Which model answers the routes: LLM_PROVIDER env var, else the config default. */
+export function provider(): Provider {
+  const p = (process.env.LLM_PROVIDER || DEFAULT_LLM_PROVIDER).trim().toLowerCase();
+  return p === "claude" ? "claude" : "local";
 }
 
 let client: Anthropic | null = null;
@@ -32,14 +50,112 @@ export class FriendlyError extends Error {
   }
 }
 
-/** One structured-output call. Returns the parsed object or throws FriendlyError. */
-export async function structured<T extends z.ZodType>(opts: {
+export interface StructuredOptions<T extends z.ZodType> {
   system: string;
   user: string;
   schema: T;
   effort?: Effort;
   maxTokens?: number;
-}): Promise<z.infer<T>> {
+  /** Local model only: queue order (explainer "high", background corrections "low"). */
+  priority?: Priority;
+  /** Local model only: a shorter system prompt (fewer tokens for a small CPU model to read). */
+  localSystem?: string;
+  /** Local model only: output token cap (defaults to 2048). */
+  localMaxTokens?: number;
+}
+
+/**
+ * A structured call that reports progress: with the local model, `onText` gets the JSON
+ * written so far after every chunk (read early fields with `partialJson.ts`). Claude answers
+ * in one go, so `onText` is never called. Resolves with the validated object.
+ */
+export async function structuredWithProgress<T extends z.ZodType>(
+  opts: StructuredOptions<T>,
+  onText: (soFar: string) => void,
+  signal?: AbortSignal,
+): Promise<z.infer<T>> {
+  if (provider() !== "local") return structured(opts);
+  let text = "";
+  for await (const delta of localStructuredStream({
+    system: opts.localSystem ?? opts.system,
+    user: opts.user,
+    schema: opts.schema,
+    priority: opts.priority,
+    maxTokens: opts.localMaxTokens,
+    signal,
+  })) {
+    text += delta;
+    onText(text);
+  }
+  return parseLocalJson(text, opts.schema);
+}
+
+/**
+ * A streamed JSON-lines Response. `run` sends lines like `{"partial":...}` and `{"done":...}`;
+ * any error becomes a final `{"error":"friendly message"}` line.
+ */
+export function linesResponse(run: (send: (obj: unknown) => void) => Promise<void>, signal?: AbortSignal): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (obj: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+      try {
+        await run(send);
+      } catch (err) {
+        if (!signal?.aborted) send({ error: friendly(err).message });
+      }
+      try {
+        controller.close();
+      } catch {
+        // already closed by a cancel
+      }
+    },
+  });
+  return new Response(body, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+/**
+ * Structured call returned as JSON lines, so the UI can show early fields first:
+ * `{"partial":{"meaning":"..."}}` as each of `earlyFields` finishes (local model), then
+ * `{"done":{...}}` or `{"error":"..."}`. With Claude only the final line is sent.
+ */
+export function structuredLines<T extends z.ZodType>(
+  opts: StructuredOptions<T> & { earlyFields: string[] },
+  signal?: AbortSignal,
+): Response {
+  return linesResponse(async (send) => {
+    const sent = new Set<string>();
+    const done = await structuredWithProgress(
+      opts,
+      (text) => {
+        for (const f of opts.earlyFields) {
+          if (sent.has(f)) continue;
+          const v = partialField(text, f);
+          if (v !== null) {
+            sent.add(f);
+            send({ partial: { [f]: v } });
+          }
+        }
+      },
+      signal,
+    );
+    send({ done });
+  }, signal);
+}
+
+/** One structured-output call. Returns the parsed object or throws FriendlyError. */
+export async function structured<T extends z.ZodType>(opts: StructuredOptions<T>): Promise<z.infer<T>> {
+  if (provider() === "local") {
+    return localStructured({
+      system: opts.localSystem ?? opts.system,
+      user: opts.user,
+      schema: opts.schema,
+      priority: opts.priority,
+      maxTokens: opts.localMaxTokens,
+    });
+  }
   const res = await getClient().beta.messages.parse({
     model: CLAUDE_MODEL,
     max_tokens: opts.maxTokens ?? 16000,
@@ -57,9 +173,63 @@ export async function structured<T extends z.ZodType>(opts: {
   return res.parsed_output as z.infer<T>;
 }
 
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+/**
+ * Stream a chat reply as a plain-text Response (works for both providers).
+ * Errors after the stream starts are sent as a bracketed line, e.g. "[Start Ollama...]".
+ */
+export function chatStream(system: string, messages: ChatMessage[]): Response {
+  const encoder = new TextEncoder();
+  const abort = new AbortController();
+  const useLocal = provider() === "local";
+
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (t: string) => controller.enqueue(encoder.encode(t));
+      try {
+        if (useLocal) {
+          const local: LocalMessage[] = [{ role: "system", content: system }, ...messages];
+          for await (const delta of localChatStream(local, abort.signal)) send(delta);
+        } else {
+          const stream = getClient().beta.messages.stream(
+            {
+              model: CLAUDE_MODEL,
+              max_tokens: 2000,
+              ...FALLBACK,
+              system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+              messages,
+              output_config: { effort: "low" },
+            },
+            { signal: abort.signal },
+          );
+          stream.on("text", send);
+          const final = await stream.finalMessage();
+          if (final.stop_reason === "refusal") send("\n[Hmm, let's talk about something else!]");
+        }
+      } catch (err) {
+        if (!abort.signal.aborted) send(`[${friendly(err).message}]`);
+      }
+      try {
+        controller.close();
+      } catch {
+        // already closed by a cancel
+      }
+    },
+    cancel() {
+      abort.abort();
+    },
+  });
+
+  return new Response(body, {
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
 /** Map any error to a user-facing message and HTTP status. */
 export function friendly(err: unknown): { message: string; status: number } {
   if (err instanceof FriendlyError) return { message: err.message, status: err.status };
+  if (err instanceof LocalModelError) return { message: err.message, status: err.status };
   if (err instanceof Anthropic.AuthenticationError) {
     return { message: "Claude API credentials are missing or invalid. Set ANTHROPIC_API_KEY in .env.local.", status: 500 };
   }

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { MicCheck } from "@/components/MicCheck";
+import { THEME_ICON, THEME_LABEL } from "@/components/Theme";
 import { englishVoices, speak, ttsSupported } from "@/lib/audio/tts";
 import { WHISPER_MODELS } from "@/lib/config";
 import { comboFromEvent, validateCombo } from "@/lib/shortcuts";
@@ -52,7 +53,27 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">⚙️ Settings</h1>
 
-      <section className="rounded-xl border border-zinc-200 bg-white px-5">
+      <section className="rounded-xl border border-zinc-200 bg-surface px-5">
+        <h2 className="pt-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">Appearance</h2>
+        <Row label="Theme" hint="System follows your Windows light/dark setting.">
+          <div className="flex gap-2">
+            {(["light", "dark", "system"] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => update({ theme: t })}
+                aria-pressed={s.theme === t}
+                className={`rounded-lg border px-3 py-1.5 text-sm ${
+                  s.theme === t ? "border-indigo-600 bg-indigo-50" : "border-zinc-300"
+                }`}
+              >
+                {THEME_ICON[t]} {THEME_LABEL[t]}
+              </button>
+            ))}
+          </div>
+        </Row>
+      </section>
+
+      <section className="rounded-xl border border-zinc-200 bg-surface px-5">
         <h2 className="pt-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">Speech</h2>
         <Row label="Speech recognition model" hint="Runs in your browser. Switching downloads the other model once.">
           <div className="flex gap-2">
@@ -72,18 +93,13 @@ export default function SettingsPage() {
         <Row label="Microphone check">
           <MicCheck />
         </Row>
-        <Row label="Send voice messages automatically" hint="In Chat Partner, send as soon as transcription finishes.">
-          <Toggle on={s.autoSendVoice} onChange={(v) => update({ autoSendVoice: v })} />
-        </Row>
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white px-5">
+      <section className="rounded-xl border border-zinc-200 bg-surface px-5">
         <h2 className="pt-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">Read aloud</h2>
-        <Row label="Read scripts and replies aloud" hint="Uses your browser's voices. Off by default.">
+        <Row label="Read scripts and typed-chat replies aloud" hint="Uses your browser's voices. Off by default. Voice chat always speaks its replies.">
           <Toggle on={s.readAloud} onChange={(v) => update({ readAloud: v })} />
         </Row>
-        {s.readAloud && (
-          <>
             <Row label="Voice" hint="Edge has very natural “Online (Natural)” voices.">
               <select
                 value={s.voiceName ?? ""}
@@ -116,11 +132,9 @@ export default function SettingsPage() {
                 </button>
               </div>
             </Row>
-          </>
-        )}
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white px-5">
+      <section className="rounded-xl border border-zinc-200 bg-surface px-5">
         <h2 className="pt-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">Practice</h2>
         <Row label="Default level">
           <div className="flex gap-2">
@@ -139,7 +153,7 @@ export default function SettingsPage() {
         </Row>
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white px-5">
+      <section className="rounded-xl border border-zinc-200 bg-surface px-5">
         <h2 className="pt-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">Phrase explainer</h2>
         <Row label="Explain words and phrases" hint="See what slang, idioms and words mean in scripts and chat.">
           <Toggle on={s.explainerEnabled} onChange={(v) => update({ explainerEnabled: v })} />
@@ -211,7 +225,7 @@ export default function SettingsPage() {
         )}
       </section>
 
-      <section className="rounded-xl border border-zinc-200 bg-white px-5">
+      <section className="rounded-xl border border-zinc-200 bg-surface px-5">
         <h2 className="pt-4 text-sm font-semibold uppercase tracking-wide text-zinc-500">Data</h2>
         <Row label="Clear practice history" hint="Removes saved scores and chats from this browser.">
           <button

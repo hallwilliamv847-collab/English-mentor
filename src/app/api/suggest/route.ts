@@ -15,6 +15,8 @@ export async function POST(req: Request) {
       user: `${tag("topic", body.topic)}\nLevel: ${body.level}\n\n${tag("context", transcript || "(conversation not started)")}\n\nWhat could I say next?`,
       schema: SuggestOutput,
       effort: "low",
+      priority: "high", // the learner is stuck and waiting
+      localMaxTokens: 300,
     });
     return Response.json({ suggestions: out.suggestions.slice(0, 3) });
   } catch (err) {

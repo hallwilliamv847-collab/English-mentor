@@ -135,7 +135,10 @@ export interface Settings {
   lastTopic: string;
   explainerEnabled: boolean;
   shortcuts: Shortcuts;
-  autoSendVoice: boolean;
+  /** Chat Partner input: typing, or hands-free voice chat. */
+  chatMode: "type" | "voice";
+  /** Color theme. "system" follows the Windows light/dark setting. */
+  theme: "system" | "light" | "dark";
 }
 
 export interface ScriptAttempt {

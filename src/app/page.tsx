@@ -13,7 +13,7 @@ export default function Home() {
         <p className="mt-2 text-zinc-600">Pick a topic and level, then chat or read out loud. Everything&apos;s casual, real-life English.</p>
       </section>
 
-      <section className="rounded-2xl border border-zinc-200 bg-white p-5">
+      <section className="rounded-2xl border border-zinc-200 bg-surface p-5">
         <TopicLevelPicker
           topic={settings.lastTopic}
           level={settings.defaultLevel}
@@ -24,7 +24,7 @@ export default function Home() {
       <section className="grid gap-4 sm:grid-cols-2">
         <Link
           href="/chat"
-          className="rounded-2xl border-2 border-indigo-200 bg-white p-6 transition hover:border-indigo-500 hover:shadow-md"
+          className="rounded-2xl border-2 border-indigo-200 bg-surface p-6 transition hover:border-indigo-500 hover:shadow-md"
         >
           <p className="text-4xl">💬</p>
           <p className="mt-2 text-xl font-semibold">Chat Partner</p>
@@ -34,7 +34,7 @@ export default function Home() {
         </Link>
         <Link
           href="/read"
-          className="rounded-2xl border-2 border-emerald-200 bg-white p-6 transition hover:border-emerald-500 hover:shadow-md"
+          className="rounded-2xl border-2 border-emerald-200 bg-surface p-6 transition hover:border-emerald-500 hover:shadow-md"
         >
           <p className="text-4xl">🎤</p>
           <p className="mt-2 text-xl font-semibold">Read & Score</p>

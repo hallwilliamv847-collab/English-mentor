@@ -113,6 +113,13 @@ export interface ChatCoachPoint {
   why: string;
 }
 
+/** One word's dictionary pronunciation (American English IPA, no slashes). */
+export interface PronouncedWord {
+  word: string;
+  /** e.g. "ˈɡɑnə"; null when the word isn't in the dictionary. */
+  ipa: string | null;
+}
+
 export interface Explanation {
   meaning: string;
   example: string;

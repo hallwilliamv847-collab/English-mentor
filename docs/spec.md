@@ -209,6 +209,9 @@ Input: script, transcript, alignment, scores, pitch summary, level. Output is gr
 - **Explain word:** hold a modifier and click a word. **Default: `Alt + click`.**
 - **Explain selection:** select a phrase/idiom and press a key combination. **Default: `Alt + X`.**
 - Popup shows: meaning, a casual example sentence, and the kind (slang / idiom / reduced form / phrasal verb). Uses `phrases` from F9 when available, otherwise calls `/api/explain` with the phrase and its sentence for context.
+- Popup also shows the **American English pronunciation in IPA** (e.g. "hang out" /ˈhæŋ ˈaʊt/) from the CMU Pronouncing Dictionary (`cmu-pronouncing-dictionary`, server-side, `src/lib/pronounce.ts`), never model-generated. It is sent as the first line of `/api/explain` (or from `/api/pronounce` for script phrases), so it appears before the meaning. Words not in the dictionary show as plain text instead of a guess. Stress is marked on every word of a phrase but not on a lone one-syllable word.
+- A 🔊 button reads the word or phrase aloud with the browser voice (Settings → Read aloud voice and speed).
+- The popup closes on ✕, Esc, or any normal click outside it; an answer still loading when it closes is discarded (it never reopens the popup).
 - **Customization (Settings → Shortcuts):**
   - Explain word modifier: `Alt` or `Ctrl` (Shift is excluded because Shift + click extends a text selection).
   - Explain selection: click the box and press the desired combination to record it. Must include `Alt` or `Ctrl`.

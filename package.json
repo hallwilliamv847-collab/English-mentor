@@ -12,6 +12,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
     "@huggingface/transformers": "^4.3.2",
+    "cmu-pronouncing-dictionary": "^3.0.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

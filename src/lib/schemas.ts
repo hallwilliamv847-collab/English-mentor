@@ -111,6 +111,10 @@ export const SuggestRequest = z.object({
   messages: z.array(ChatMessage).max(LIMITS.chatHistoryMessages),
 });
 
+export const PronounceRequest = z.object({
+  phrase: z.string().trim().min(1).max(LIMITS.explainPhraseChars),
+});
+
 export const ExplainRequest = z.object({
   phrase: z.string().trim().min(1).max(LIMITS.explainPhraseChars),
   context: z.string().max(LIMITS.explainContextChars).optional(),

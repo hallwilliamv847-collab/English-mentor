@@ -122,10 +122,15 @@ export function linesResponse(run: (send: (obj: unknown) => void) => Promise<voi
  * `{"done":{...}}` or `{"error":"..."}`. With Claude only the final line is sent.
  */
 export function structuredLines<T extends z.ZodType>(
-  opts: StructuredOptions<T> & { earlyFields: string[] },
+  opts: StructuredOptions<T> & {
+    earlyFields: string[];
+    /** Sent as the very first `{"partial":...}` line, before the model starts (e.g. dictionary data). */
+    initial?: Record<string, unknown>;
+  },
   signal?: AbortSignal,
 ): Response {
   return linesResponse(async (send) => {
+    if (opts.initial) send({ partial: opts.initial });
     const sent = new Set<string>();
     const done = await structuredWithProgress(
       opts,
